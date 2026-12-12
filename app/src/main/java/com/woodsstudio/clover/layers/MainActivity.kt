@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.clickable
@@ -83,6 +84,9 @@ class MainActivity : ComponentActivity() {
  val storage=LayerStorage(this)
  widgetStorage=storage;widgetHost=AppWidgetHost(this,7331);widgetIds=storage.list("widgets").mapNotNull{it.toIntOrNull()};pendingWidget=savedInstanceState?.getInt("pendingWidget",-1) ?: -1
  setContent {
+ var flipMode by remember { mutableStateOf(storage.number("flipMode",0)==1) }
+ val configuration=LocalConfiguration.current
+ val compactFlip=flipMode && !engine.television && configuration.screenWidthDp<600
  var light by remember { mutableStateOf(storage.number("light",0)==1) }
  var wallpaper by remember { mutableStateOf(storage.number("wallpaper",0)==1) }
  MaterialTheme(colorScheme=if(light) lightColorScheme() else darkColorScheme()) {
@@ -131,15 +135,16 @@ class MainActivity : ComponentActivity() {
  fun key(app:LayerApp)=app.component.flattenToString()
  val visible=apps.filter{key(it) !in hidden}
  val home=pinned.mapNotNull{k->visible.find{key(it)==k}}
- val pages=home.chunked(columns*3).ifEmpty{listOf(emptyList())}
+ val pages=home.chunked((if(compactFlip)minOf(columns,3) else columns)*3).ifEmpty{listOf(emptyList())}
  val currentPage=page.coerceIn(0,pages.lastIndex)
  SideEffect { window.setBackgroundDrawableResource(android.R.color.transparent); if(wallpaper) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) }
  Column(Modifier.fillMaxSize().pointerInput(screen,upAction,downAction,editGrid){if(screen=="Home"&&!editGrid){var dy=0f;detectVerticalDragGestures(onDragStart={dy=0f},onDragEnd={val target=if(dy < -100)upAction else if(dy>100)downAction else "None";if(target!="None")screen=target}){change,amount->change.consume();dy+=amount}}}.background(if(wallpaper) SolidColor(Color.Black.copy(alpha=.35f)) else LayerThemes.brush(theme)).systemBarsPadding().padding(16.dp)) {
- Text(if(engine.television)"Layers TV" else "Layers Home",color=Color.White,fontSize=20.sp)
+ Text(if(engine.television)"Layers TV" else if(compactFlip)"Layers Flip" else "Layers Home",color=Color.White,fontSize=20.sp)
+ if(flipMode && !engine.television) TextButton(onClick={flipMode=false;storage.number("flipMode",0,true)}){Text("Return to Standard mode",color=Color.White)}
  if(screen=="Drawer"){ OutlinedTextField(query,{query=it},label={Text("Search applications")},modifier=Modifier.fillMaxWidth()); FilterChip(selected=onlyFavorites,onClick={onlyFavorites=!onlyFavorites},label={Text("Favourites")}); var menu by remember{mutableStateOf(false)}; Box{TextButton(onClick={menu=true}){Text("Category: $category")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){(listOf("All")+visible.map{categoryOf(it)}.distinct().sorted()).forEach{c->DropdownMenuItem(text={Text(c)},onClick={category=c;menu=false})}}} }
  if(screen=="Settings"){
  GlassPanel(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())){
- Text("Home grid: "+columns+" columns")
+ Text("Display experience"); if(!engine.television){Row{FilterChip(selected=!flipMode,onClick={flipMode=false;storage.number("flipMode",0,true)},label={Text("Standard")});FilterChip(selected=flipMode,onClick={flipMode=true;storage.number("flipMode",1,true)},label={Text("Flip")})};Text("Standard is the default. Flip is optional and never automatically enabled.")}; Text("Home grid: "+columns+" columns")
  Row { Button(onClick={columns=(columns-1).coerceAtLeast(3);storage.number(scoped("columns"),columns,true)}){Text("-")}; Button(onClick={columns=(columns+1).coerceAtMost(6);storage.number(scoped("columns"),columns,true)}){Text("+")} }
  Button(onClick={runCatching{engine.requestHome()}.onFailure{message="Home selection unavailable"}}){Text("Set as default Home")}
  Button(onClick={hidden=emptyList();storage.save("hidden",hidden)}){Text("Restore hidden apps")}
@@ -154,9 +159,9 @@ class MainActivity : ComponentActivity() {
  val shown=if(screen=="Home")if("Applications" in layers)pages[currentPage] else emptyList() else visible.filter{it.label.contains(query,true)&&(!onlyFavorites||key(it) in favorites)&&(category=="All"||categoryOf(it)==category)}
  if(screen=="Home"){
  order.filter{it in layers}.forEach{layer->when(layer){
- "Clock"->{Text(SimpleDateFormat("HH:mm",Locale.getDefault()).format(clock),fontSize=54.sp,color=Color.White);Text(SimpleDateFormat("EEEE, d MMMM",Locale.getDefault()).format(clock),color=Color.White)}
+ "Clock"->{Text(SimpleDateFormat("HH:mm",Locale.getDefault()).format(clock),fontSize=if(compactFlip)40.sp else 54.sp,color=Color.White);Text(SimpleDateFormat("EEEE, d MMMM",Locale.getDefault()).format(clock),color=Color.White)}
  "Activities"->GlassPanel(Modifier.fillMaxWidth(),animatedGlass){Text("$space Space");Text(note.ifBlank{"Long-press an app in the drawer to pin it."})}
- "Applications"->{ LazyVerticalGrid(columns=if(engine.television)GridCells.Adaptive(160.dp) else GridCells.Fixed(columns),modifier=Modifier.weight(1f).pointerInput(screen,currentPage,pages.size,swipe,editGrid){if(screen=="Home"&&swipe&&!editGrid){var distance=0f;detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={if(distance < -60)page=(currentPage+1).coerceAtMost(pages.lastIndex) else if(distance>60)page=(currentPage-1).coerceAtLeast(0)}){change,amount->change.consume();distance+=amount}}},verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+ "Applications"->{ LazyVerticalGrid(columns=if(engine.television)GridCells.Adaptive(180.dp) else GridCells.Fixed(if(compactFlip) minOf(columns,3) else columns),modifier=Modifier.weight(1f).pointerInput(screen,currentPage,pages.size,swipe,editGrid){if(screen=="Home"&&swipe&&!editGrid){var distance=0f;detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={if(distance < -60)page=(currentPage+1).coerceAtMost(pages.lastIndex) else if(distance>60)page=(currentPage-1).coerceAtLeast(0)}){change,amount->change.consume();distance+=amount}}},verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
  if(currentPage==0){
  items(folderNames,key={"folder:"+it}){n->Column(Modifier.fillMaxWidth().clickable{activeFolder=n;screen="Folders"}.padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Text("▦",fontSize=36.sp,color=Color.White);Text(n,color=Color.White,maxLines=1)}}
  items(widgetIds,key={"widget:"+it},span={GridItemSpan(maxLineSpan)}){id->val info=AppWidgetManager.getInstance(this@MainActivity).getAppWidgetInfo(id);if(info!=null){val height=remember(id,widgetSizeRevision){storage.number("widgetHeight:$id",160).coerceIn(80,400)};Column{AndroidView(factory={widgetHost.createView(it,id,info)},modifier=Modifier.fillMaxWidth().height(height.dp),update={view->val width=(view.width/resources.displayMetrics.density).toInt().coerceAtLeast(1);view.updateAppWidgetSize(null,width,height,width,height)});if(editGrid)Row{TextButton(onClick={storage.number("widgetHeight:$id",(height-40).coerceAtLeast(80),true);widgetSizeRevision++}){Text("Smaller")};TextButton(onClick={storage.number("widgetHeight:$id",(height+40).coerceAtMost(400),true);widgetSizeRevision++}){Text("Larger")}}}}}
@@ -167,7 +172,7 @@ class MainActivity : ComponentActivity() {
  }}
  }}
  if("Applications" !in layers) Spacer(Modifier.weight(1f))
- }else{ LazyVerticalGrid(columns=if(engine.television)GridCells.Adaptive(160.dp) else GridCells.Fixed(columns),modifier=Modifier.weight(1f).pointerInput(screen,currentPage,pages.size,swipe,editGrid){if(screen=="Home"&&swipe&&!editGrid){var distance=0f;detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={if(distance < -60)page=(currentPage+1).coerceAtMost(pages.lastIndex) else if(distance>60)page=(currentPage-1).coerceAtLeast(0)}){change,amount->change.consume();distance+=amount}}},verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+ }else{ LazyVerticalGrid(columns=if(engine.television)GridCells.Adaptive(160.dp) else GridCells.Fixed(if(compactFlip) minOf(columns,3) else columns),modifier=Modifier.weight(1f).pointerInput(screen,currentPage,pages.size,swipe,editGrid){if(screen=="Home"&&swipe&&!editGrid){var distance=0f;detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={if(distance < -60)page=(currentPage+1).coerceAtMost(pages.lastIndex) else if(distance>60)page=(currentPage-1).coerceAtLeast(0)}){change,amount->change.consume();distance+=amount}}},verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
  items(shown,key={key(it)}){app-> AppTile(app,{open(app)},{selected=app})}
  }}
 
@@ -176,7 +181,7 @@ class MainActivity : ComponentActivity() {
  if(message.isNotEmpty()) Text(message)
  GlassPanel(Modifier.fillMaxWidth(),animatedGlass){
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
- listOf("Home","Drawer","Studio","Companion","Settings").forEach{tab-> TextButton(onClick={screen=tab;query=""}){Text(tab,color=if(screen==tab)Color.White else Color(0xFFB9C8F4))}}
+ listOf("Home","Drawer","Studio","Companion","Settings").forEach{tab-> TextButton(modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=2.dp),onClick={screen=tab;query=""}){Text(tab,fontSize=if(compactFlip)10.sp else 12.sp,color=if(screen==tab)Color.White else Color(0xFFB9C8F4))}}
  }
  }
  }
