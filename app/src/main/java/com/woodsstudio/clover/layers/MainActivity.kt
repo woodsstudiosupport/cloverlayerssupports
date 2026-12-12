@@ -66,15 +66,19 @@ class MainActivity : ComponentActivity() {
  var screen by remember { mutableStateOf("Home") }
  var query by remember { mutableStateOf("") }
  var message by remember { mutableStateOf("") }
- var pinned by remember { mutableStateOf(storage.list("pinned")) }
+ var space by remember { mutableStateOf(storage.list("space").firstOrNull() ?: "Personal") }
+ fun scoped(key:String)=if(space=="Personal")key else "space:$space:$key"
+ var pinned by remember(space) { mutableStateOf(storage.list(scoped("pinned"))) }
  var hidden by remember { mutableStateOf(storage.list("hidden")) }
- var columns by remember { mutableIntStateOf(storage.number("columns",4).coerceIn(3,6)) }
- var page by remember { mutableIntStateOf(0) }
- var dock by remember { mutableStateOf(storage.list("dock")) }
+ var columns by remember(space) { mutableIntStateOf(storage.number(scoped("columns"),4).coerceIn(3,6)) }
+ var page by remember(space) { mutableIntStateOf(0) }
+ var dock by remember(space) { mutableStateOf(storage.list(scoped("dock"))) }
  var favorites by remember { mutableStateOf(storage.list("favorites")) }
  var onlyFavorites by remember { mutableStateOf(false) }
- var space by remember { mutableStateOf(storage.list("space").firstOrNull() ?: "Personal") }
- var layers by remember { mutableStateOf(storage.list("layers").ifEmpty { listOf("Clock","Applications","Activities") }) }
+ var layers by remember(space) { mutableStateOf(storage.list(scoped("layers")).ifEmpty { listOf("Clock","Applications","Activities") }) }
+ var theme by remember(space) { mutableStateOf(storage.list(scoped("theme")).firstOrNull() ?: "Dawn") }
+ var glass by remember(space) { mutableIntStateOf(storage.number(scoped("glass"),19).coerceIn(0,100)) }
+ var note by remember(space) { mutableStateOf(storage.list(scoped("note")).firstOrNull() ?: "") }
  var selected by remember { mutableStateOf<LayerApp?>(null) }
  var clock by remember { mutableStateOf(Date()) }
  LaunchedEffect(Unit){ while(true){clock=Date();delay(1000)} }
@@ -85,18 +89,18 @@ class MainActivity : ComponentActivity() {
  val pages=home.chunked(columns*3).ifEmpty{listOf(emptyList())}
  val currentPage=page.coerceIn(0,pages.lastIndex)
  SideEffect { window.setBackgroundDrawableResource(android.R.color.transparent); if(wallpaper) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) }
- Column(Modifier.fillMaxSize().background(if(wallpaper) SolidColor(Color.Black.copy(alpha=.35f)) else LayerRender.background).systemBarsPadding().padding(16.dp)) {
+ Column(Modifier.fillMaxSize().background(if(wallpaper) SolidColor(Color.Black.copy(alpha=.35f)) else LayerThemes.brush(theme)).systemBarsPadding().padding(16.dp)) {
  Text(if(engine.television)"Layers TV" else "Layers Home",color=Color.White,fontSize=20.sp)
  if(screen=="Home"){
  if("Clock" in layers){ Text(SimpleDateFormat("HH:mm",Locale.getDefault()).format(clock),fontSize=54.sp,color=Color.White)
  Text(SimpleDateFormat("EEEE, d MMMM",Locale.getDefault()).format(clock),color=Color.White) }
- if("Activities" in layers) GlassPanel(Modifier.fillMaxWidth()){Text("$space Space");Text("Long-press an app in the drawer to pin it.")}
+ if("Activities" in layers) GlassPanel(Modifier.fillMaxWidth(),glass/100f){Text("$space Space");Text(note.ifBlank{"Long-press an app in the drawer to pin it."})}
  }
  if(screen=="Drawer"){ OutlinedTextField(query,{query=it},label={Text("Search applications")},modifier=Modifier.fillMaxWidth()); FilterChip(selected=onlyFavorites,onClick={onlyFavorites=!onlyFavorites},label={Text("Favourites")}) }
  if(screen=="Settings"){
  GlassPanel(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())){
  Text("Home grid: "+columns+" columns")
- Row { Button(onClick={columns=(columns-1).coerceAtLeast(3);storage.number("columns",columns,true)}){Text("-")}; Button(onClick={columns=(columns+1).coerceAtMost(6);storage.number("columns",columns,true)}){Text("+")} }
+ Row { Button(onClick={columns=(columns-1).coerceAtLeast(3);storage.number(scoped("columns"),columns,true)}){Text("-")}; Button(onClick={columns=(columns+1).coerceAtMost(6);storage.number(scoped("columns"),columns,true)}){Text("+")} }
  Button(onClick={runCatching{engine.requestHome()}.onFailure{message="Home selection unavailable"}}){Text("Set as default Home")}
  Button(onClick={hidden=emptyList();storage.save("hidden",hidden)}){Text("Restore hidden apps")}
  Button(onClick={runCatching{startActivity(Intent(Intent.ACTION_SET_WALLPAPER))}.onFailure{message="Wallpaper picker unavailable"}}){Text("Choose wallpaper")}
@@ -105,7 +109,7 @@ class MainActivity : ComponentActivity() {
  Text("0.3.0 • Source development")
  }
  } else if(screen=="Studio") {
- Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { Text("Layer Studio",fontSize=26.sp); Text("Spaces"); listOf("Personal","Study","Gaming","Sleep").forEach { name -> FilterChip(selected=space==name,onClick={space=name;storage.save("space",listOf(name))},label={Text(name)}) }; Text("Visible layers"); listOf("Clock","Applications","Activities").forEach { name -> Row(verticalAlignment=Alignment.CenterVertically){ Checkbox(checked=name in layers,onCheckedChange={ enabled -> layers=if(enabled)layers+name else layers-name;storage.save("layers",layers.ifEmpty{listOf("Applications")}); if(layers.isEmpty())layers=listOf("Applications") });Text(name) } } }
+ Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { Text("Layer Studio",fontSize=26.sp); Text("Spaces"); listOf("Personal","Study","Gaming","Sleep").forEach { name -> FilterChip(selected=space==name,onClick={space=name;storage.save("space",listOf(name))},label={Text(name)}) }; Text("Themes"); LayerThemes.names.forEach { name -> FilterChip(selected=theme==name,onClick={theme=name;storage.save(scoped("theme"),listOf(name))},label={Text(name)}) }; Text("Glass intensity: $glass%"); Slider(value=glass.toFloat(),onValueChange={glass=it.toInt()},onValueChangeFinished={storage.number(scoped("glass"),glass,true)},valueRange=0f..100f); GlassPanel(Modifier.fillMaxWidth(),glass/100f){Text("Live glass preview")}; Text("Canvas • Note card"); OutlinedTextField(value=note,onValueChange={note=it.take(200);storage.save(scoped("note"),listOf(note))},label={Text("Home note")}); Text("Visible layers"); listOf("Clock","Applications","Activities").forEach { name -> Row(verticalAlignment=Alignment.CenterVertically){ Checkbox(checked=name in layers,onCheckedChange={ enabled -> layers=if(enabled)layers+name else layers-name;storage.save(scoped("layers"),layers.ifEmpty{listOf("Applications")}); if(layers.isEmpty())layers=listOf("Applications") });Text(name) } } }
  } else {
  val shown=if(screen=="Home")if("Applications" in layers)pages[currentPage] else emptyList() else visible.filter{it.label.contains(query,true)&&(!onlyFavorites||key(it) in favorites)}
  LazyVerticalGrid(columns=if(engine.television)GridCells.Adaptive(160.dp) else GridCells.Fixed(columns),modifier=Modifier.weight(1f).pointerInput(screen,currentPage,pages.size){if(screen=="Home"){var distance=0f;detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={if(distance < -60)page=(currentPage+1).coerceAtMost(pages.lastIndex) else if(distance>60)page=(currentPage-1).coerceAtLeast(0)}){change,amount->change.consume();distance+=amount}}},verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -114,16 +118,16 @@ class MainActivity : ComponentActivity() {
  }
  if(screen=="Home"){ Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center){TextButton(onClick={page=(currentPage-1).coerceAtLeast(0)}){Text("‹")};Text("Page ${currentPage+1} / ${pages.size}");TextButton(onClick={page=(currentPage+1).coerceAtMost(pages.lastIndex)}){Text("›")}}; Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){dock.mapNotNull{k->visible.find{key(it)==k}}.take(5).forEach{app->Box(Modifier.weight(1f)){AppTile(app,{open(app)},{selected=app})}}} }
  if(message.isNotEmpty()) Text(message)
- GlassPanel(Modifier.fillMaxWidth()){
+ GlassPanel(Modifier.fillMaxWidth(),glass/100f){
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
  listOf("Home","Drawer","Studio","Settings").forEach{tab-> TextButton(onClick={screen=tab;query=""}){Text(tab,color=if(screen==tab)Color.White else Color(0xFFB9C8F4))}}
  }
  }
  }
  selected?.let{app-> AlertDialog(onDismissRequest={selected=null},title={Text(app.label)},text={Column{
- TextButton(onClick={val k=key(app);pinned=if(k in pinned)pinned-k else pinned+k;storage.save("pinned",pinned);selected=null}){Text(if(key(app) in pinned)"Remove from Home" else "Pin to Home")}
- TextButton(onClick={val k=key(app);val i=pinned.indexOf(k);if(i>0){pinned=pinned.toMutableList().apply{removeAt(i);add(i-1,k)};storage.save("pinned",pinned)};selected=null}){Text("Move earlier")}
- TextButton(onClick={val k=key(app);dock=if(k in dock)dock-k else (dock+k).takeLast(5);storage.save("dock",dock);selected=null}){Text(if(key(app) in dock)"Remove from dock" else "Add to dock")}
+ TextButton(onClick={val k=key(app);pinned=if(k in pinned)pinned-k else pinned+k;storage.save(scoped("pinned"),pinned);selected=null}){Text(if(key(app) in pinned)"Remove from Home" else "Pin to Home")}
+ TextButton(onClick={val k=key(app);val i=pinned.indexOf(k);if(i>0){pinned=pinned.toMutableList().apply{removeAt(i);add(i-1,k)};storage.save(scoped("pinned"),pinned)};selected=null}){Text("Move earlier")}
+ TextButton(onClick={val k=key(app);dock=if(k in dock)dock-k else (dock+k).takeLast(5);storage.save(scoped("dock"),dock);selected=null}){Text(if(key(app) in dock)"Remove from dock" else "Add to dock")}
  TextButton(onClick={val k=key(app);favorites=if(k in favorites)favorites-k else favorites+k;storage.save("favorites",favorites);selected=null}){Text("Toggle favourite")}
  TextButton(onClick={hidden=hidden+key(app);storage.save("hidden",hidden);selected=null}){Text("Hide icon")}
  }},confirmButton={TextButton(onClick={selected=null}){Text("Done")}})}
