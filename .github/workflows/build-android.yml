@@ -1,10 +1,11 @@
-name: Build Layers Home
+name: Layers 0.5 APK
 on:
   workflow_dispatch:
-permissions:
-  contents: read
+  push:
+    paths:
+      - '.github/workflows/build-android.yml'
 jobs:
-  android:
+  apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,10 +16,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle :app:assembleDebug :app:bundleRelease
+      - run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: LayersHome-0.1.0
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/bundle/release/*.aab
+          name: LayersHome-0.5-APK
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
