@@ -84,6 +84,8 @@ class MainActivity : ComponentActivity() {
  val storage=LayerStorage(this)
  widgetStorage=storage;widgetHost=AppWidgetHost(this,7331);widgetIds=storage.list("widgets").mapNotNull{it.toIntOrNull()};pendingWidget=savedInstanceState?.getInt("pendingWidget",-1) ?: -1
  setContent {
+ var startup by remember {mutableStateOf(savedInstanceState==null && storage.number("efficient",0)==0 && storage.number("welcomed",0)==0)}
+ if(startup){LayerStartup{startup=false};return@setContent}
  var welcome by remember {mutableStateOf(storage.number("welcomed",0)==0)}
  var remoteNotice by remember {mutableStateOf("")}
  LaunchedEffect(Unit){while(true){LayerSync.refresh(this@MainActivity);remoteNotice=storage.list("remote:system").firstOrNull()?.let{raw->runCatching{val j=JSONObject(raw);if(j.optBoolean("maintenance",false))"Service maintenance" else j.optString("announcement","")}.getOrDefault("")} ?: "";delay(if(storage.number("efficient",0)==1)3600000L else 900000L)}}
