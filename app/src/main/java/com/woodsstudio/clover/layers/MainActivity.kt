@@ -84,6 +84,9 @@ class MainActivity : ComponentActivity() {
  val storage=LayerStorage(this)
  widgetStorage=storage;widgetHost=AppWidgetHost(this,7331);widgetIds=storage.list("widgets").mapNotNull{it.toIntOrNull()};pendingWidget=savedInstanceState?.getInt("pendingWidget",-1) ?: -1
  setContent {
+ var welcome by remember {mutableStateOf(storage.number("welcomed",0)==0)}
+ var remoteNotice by remember {mutableStateOf("")}
+ LaunchedEffect(Unit){while(true){LayerSync.refresh(this@MainActivity);remoteNotice=storage.list("remote:system").firstOrNull()?.let{raw->runCatching{val j=JSONObject(raw);if(j.optBoolean("maintenance",false))"Service maintenance" else j.optString("announcement","")}.getOrDefault("")} ?: "";delay(900000)}}
  var flipMode by remember { mutableStateOf(storage.number("flipMode",0)==1) }
  val configuration=LocalConfiguration.current
  val compactFlip=flipMode && !engine.television && configuration.screenWidthDp<600
@@ -178,6 +181,7 @@ class MainActivity : ComponentActivity() {
 
  }
  if(screen=="Home"){ Row{TextButton(onClick={editGrid=!editGrid}){Text(if(editGrid)"Done editing" else "Reorder")};TextButton(onClick={screen="Widgets"}){Text("Widgets")};TextButton(onClick={screen="Folders"}){Text("Folders")}}; Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center){TextButton(onClick={page=(currentPage-1).coerceAtLeast(0)}){Text("‹")};Text("Page ${currentPage+1} / ${pages.size}");TextButton(onClick={page=(currentPage+1).coerceAtMost(pages.lastIndex)}){Text("›")}}; Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){dock.mapNotNull{k->visible.find{key(it)==k}}.take(5).forEach{app->Box(Modifier.weight(1f)){AppTile(app,{open(app)},{selected=app})}}} }
+ if(remoteNotice.isNotBlank())Text(remoteNotice,color=Color.White)
  if(message.isNotEmpty()) Text(message)
  GlassPanel(Modifier.fillMaxWidth(),animatedGlass){
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
@@ -185,6 +189,7 @@ class MainActivity : ComponentActivity() {
  }
  }
  }
+ if(welcome){AlertDialog(onDismissRequest={},title={Text("Welcome to Layers Home")},text={Text("Woods Studio • Materials 2. Choose Home or Companion. Standard display mode is the default.")},confirmButton={TextButton(onClick={storage.number("welcomed",1,true);welcome=false;screen="Home"}){Text("Home")}},dismissButton={TextButton(onClick={storage.number("welcomed",1,true);storage.number("companion",1,true);welcome=false;screen="Companion"}){Text("Companion")}})}
  if(widgetPicker){AlertDialog(onDismissRequest={widgetPicker=false},title={Text("Add Android widget")},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){val manager=AppWidgetManager.getInstance(this@MainActivity);manager.installedProviders.forEach{info->TextButton(onClick={widgetPicker=false;val id=widgetHost.allocateAppWidgetId();pendingWidget=id;if(manager.bindAppWidgetIdIfAllowed(id,info.provider))finishWidget(id) else {try{startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id).putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,info.provider),41)}catch(e:Exception){widgetHost.deleteAppWidgetId(id);pendingWidget=-1;message="Widget binding unavailable"}}}){Text(info.loadLabel(packageManager))}}}},confirmButton={TextButton(onClick={widgetPicker=false}){Text("Cancel")}})}
  selected?.let{app-> AlertDialog(onDismissRequest={selected=null},title={Text(app.label)},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())){
  folderNames.forEach{n->TextButton(onClick={val k=scoped("folder:$n");storage.save(k,(storage.list(k)+key(app)).distinct());folderRevision++;selected=null}){Text("Add to $n")}}
