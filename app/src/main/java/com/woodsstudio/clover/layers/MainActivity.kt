@@ -6,6 +6,12 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
@@ -56,12 +62,23 @@ class LayerEngine(private val activity: ComponentActivity) {
  fun requestHome() { val role = activity.getSystemService(RoleManager::class.java); if(role.isRoleAvailable(RoleManager.ROLE_HOME) && !role.isRoleHeld(RoleManager.ROLE_HOME)) activity.startActivityForResult(role.createRequestRoleIntent(RoleManager.ROLE_HOME), 10) }
 }
 class MainActivity : ComponentActivity() {
+ private lateinit var widgetHost:AppWidgetHost
+ private lateinit var widgetStorage:LayerStorage
+ private var widgetIds by mutableStateOf<List<Int>>(emptyList())
+ private var pendingWidget = -1
+ override fun onStart(){super.onStart();widgetHost.startListening()}
+ override fun onStop(){widgetHost.stopListening();super.onStop()}
+ private fun saveWidgets(){widgetStorage.save("widgets",widgetIds.map{it.toString()})}
+ private fun finishWidget(id:Int){val info=AppWidgetManager.getInstance(this).getAppWidgetInfo(id);if(info==null){widgetHost.deleteAppWidgetId(id);return}; if(info.configure!=null){pendingWidget=id;try{widgetHost.startAppWidgetConfigureActivityForResult(this,id,0,42,null)}catch(e:Exception){widgetHost.deleteAppWidgetId(id);pendingWidget=-1}}else{widgetIds=widgetIds+id;saveWidgets();pendingWidget=-1}}
+ override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(requestCode==41||requestCode==42){val id=pendingWidget;pendingWidget=-1;if(id<0)return;if(resultCode!=RESULT_OK){widgetHost.deleteAppWidgetId(id);return};if(requestCode==41)finishWidget(id) else {widgetIds=widgetIds+id;saveWidgets()}}}
  private var revision by mutableStateOf(0)
+ override fun onSaveInstanceState(outState:Bundle){outState.putInt("pendingWidget",pendingWidget);super.onSaveInstanceState(outState)}
  override fun onResume(){ super.onResume(); revision++ }
  override fun onCreate(savedInstanceState: Bundle?) {
  super.onCreate(savedInstanceState)
  val engine=LayerEngine(this)
  val storage=LayerStorage(this)
+ widgetStorage=storage;widgetHost=AppWidgetHost(this,7331);widgetIds=storage.list("widgets").mapNotNull{it.toIntOrNull()};pendingWidget=savedInstanceState?.getInt("pendingWidget",-1) ?: -1
  setContent {
  var light by remember { mutableStateOf(storage.number("light",0)==1) }
  var wallpaper by remember { mutableStateOf(storage.number("wallpaper",0)==1) }
@@ -78,6 +95,15 @@ class MainActivity : ComponentActivity() {
  var page by remember(space) { mutableIntStateOf(0) }
  var dock by remember(space) { mutableStateOf(storage.list(scoped("dock"))) }
  var favorites by remember { mutableStateOf(storage.list("favorites")) }
+ var category by remember { mutableStateOf("All") }
+ var swipe by remember { mutableStateOf(storage.number("swipe",1)==1) }
+ var folderNames by remember(space){mutableStateOf(storage.list(scoped("folders")))}
+ var folderName by remember {mutableStateOf("")}
+ var activeFolder by remember(space){mutableStateOf<String?>(null)}
+ var folderRevision by remember {mutableIntStateOf(0)}
+ var editGrid by remember {mutableStateOf(false)}
+ var widgetPicker by remember {mutableStateOf(false)}
+ fun categoryOf(app:LayerApp):String=runCatching{when(packageManager.getApplicationInfo(app.component.packageName,0).category){0->"Games";1,2,3->"Media";4->"Social";5->"News";6->"Maps";7->"Productivity";8->"Accessibility";else->"Other"}}.getOrDefault("Other")
  var onlyFavorites by remember { mutableStateOf(false) }
  var layers by remember(space) { mutableStateOf(storage.list(scoped("layers")).ifEmpty { listOf("Clock","Applications","Activities") }) }
  var theme by remember(space) { mutableStateOf(storage.list(scoped("theme")).firstOrNull() ?: "Dawn") }
@@ -104,7 +130,7 @@ class MainActivity : ComponentActivity() {
  SideEffect { window.setBackgroundDrawableResource(android.R.color.transparent); if(wallpaper) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) }
  Column(Modifier.fillMaxSize().background(if(wallpaper) SolidColor(Color.Black.copy(alpha=.35f)) else LayerThemes.brush(theme)).systemBarsPadding().padding(16.dp)) {
  Text(if(engine.television)"Layers TV" else "Layers Home",color=Color.White,fontSize=20.sp)
- if(screen=="Drawer"){ OutlinedTextField(query,{query=it},label={Text("Search applications")},modifier=Modifier.fillMaxWidth()); FilterChip(selected=onlyFavorites,onClick={onlyFavorites=!onlyFavorites},label={Text("Favourites")}) }
+ if(screen=="Drawer"){ OutlinedTextField(query,{query=it},label={Text("Search applications")},modifier=Modifier.fillMaxWidth()); FilterChip(selected=onlyFavorites,onClick={onlyFavorites=!onlyFavorites},label={Text("Favourites")}); var menu by remember{mutableStateOf(false)}; Box{TextButton(onClick={menu=true}){Text("Category: $category")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){(listOf("All")+visible.map{categoryOf(it)}.distinct().sorted()).forEach{c->DropdownMenuItem(text={Text(c)},onClick={category=c;menu=false})}}} }
  if(screen=="Settings"){
  GlassPanel(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())){
  Text("Home grid: "+columns+" columns")
@@ -114,27 +140,29 @@ class MainActivity : ComponentActivity() {
  Button(onClick={runCatching{startActivity(Intent(Intent.ACTION_SET_WALLPAPER))}.onFailure{message="Wallpaper picker unavailable"}}){Text("Choose wallpaper")}
  TextButton(onClick={light=!light;storage.number("light",if(light)1 else 0,true)}){Text("Toggle light / dark")}
  TextButton(onClick={wallpaper=!wallpaper;storage.number("wallpaper",if(wallpaper)1 else 0,true)}){Text("Toggle system wallpaper")}
- Text("0.3.0 • Source development")
+ Row(verticalAlignment=Alignment.CenterVertically){Switch(checked=swipe,onCheckedChange={swipe=it;storage.number("swipe",if(it)1 else 0,true)});Text("Swipe between pages")};Text("0.3.0 • Source development")
  }
- } else if(screen=="Studio") {
+ } else if(screen=="Folders"){ Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){Text("Folders");OutlinedTextField(folderName,{folderName=it.take(24)},label={Text("Folder name")});Button(onClick={val n=folderName.trim();if(n.isNotEmpty()&&n !in folderNames&&":" !in n){folderNames=folderNames+n;storage.save(scoped("folders"),folderNames);folderName=""}}){Text("Create folder")};folderNames.forEach{n->Row{TextButton(onClick={activeFolder=n}){Text(n)};TextButton(onClick={folderNames=folderNames-n;storage.save(scoped("folders"),folderNames);storage.save(scoped("folder:$n"),emptyList())}){Text("Delete")}}};activeFolder?.let{n->Text(n);val members=remember(n,folderRevision,space){storage.list(scoped("folder:$n"))};visible.filter{key(it) in members}.forEach{app->Row{TextButton(onClick={open(app)}){Text(app.label)};TextButton(onClick={storage.save(scoped("folder:$n"),members-key(app));folderRevision++}){Text("Remove")}}};TextButton(onClick={activeFolder=null}){Text("Close folder")}}} } else if(screen=="Widgets"){Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){widgetIds.forEach{id->val info=AppWidgetManager.getInstance(this@MainActivity).getAppWidgetInfo(id);if(info!=null){key(id){AndroidView(factory={widgetHost.createView(it,id,info)},modifier=Modifier.fillMaxWidth().height(160.dp))};TextButton(onClick={widgetHost.deleteAppWidgetId(id);widgetIds=widgetIds-id;saveWidgets()}){Text("Remove widget")}}};Button(onClick={widgetPicker=true}){Text("Add widget")}} } else if(screen=="Studio") {
  Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { Text("Layer Studio",fontSize=26.sp); Text("Spaces"); (listOf("Personal","Study","Gaming","Sleep")+customSpaces).forEach { name -> FilterChip(selected=space==name,onClick={space=name;storage.save("space",listOf(name))},label={Text(name)}) }; OutlinedTextField(newSpace,{newSpace=it.take(24)},label={Text("New Space name")}); Button(onClick={val n=newSpace.trim();if(n.isNotEmpty() && n !in listOf("Personal","Study","Gaming","Sleep") && n !in customSpaces && ":" !in n){customSpaces=customSpaces+n;storage.save("customSpaces",customSpaces);space=n;storage.save("space",listOf(n));newSpace=""}}){Text("Create Space")}; Text("Themes"); LayerThemes.names.forEach { name -> FilterChip(selected=theme==name,onClick={undo=snapshot();theme=name;storage.save(scoped("theme"),listOf(name))},label={Text(name)}) }; Text("Glass intensity: $glass%"); Slider(value=glass.toFloat(),onValueChange={glass=it.toInt()},onValueChangeFinished={storage.number(scoped("glass"),glass,true)},valueRange=0f..100f); GlassPanel(Modifier.fillMaxWidth(),animatedGlass){Text("Live glass preview")}; Text("Canvas • Note card"); OutlinedTextField(value=note,onValueChange={note=it.take(200);storage.save(scoped("note"),listOf(note))},label={Text("Home note")}); Text("Motion"); Row(verticalAlignment=Alignment.CenterVertically){Switch(checked=motion,onCheckedChange={undo=snapshot();motion=it;storage.number(scoped("motion"),if(it)1 else 0,true)});Text("Animate glass changes")}; Text("Replay and Backup"); Button(onClick={undo?.let{runCatching{restore(it)};undo=null}},enabled=undo!=null){Text("Undo last Studio change")}; OutlinedTextField(backupText,{backupText=it.take(100000)},label={Text("Space backup JSON")}); Row{TextButton(onClick={backupText=snapshot()}){Text("Export")};TextButton(onClick={runCatching{val before=snapshot();restore(backupText);undo=before;message="Space restored"}.onFailure{message="Invalid backup"}}){Text("Restore")}}; Text("Visible layers"); order.forEach { name -> Row(verticalAlignment=Alignment.CenterVertically){ Checkbox(checked=name in layers,onCheckedChange={ enabled -> undo=snapshot();layers=if(enabled)layers+name else layers-name;storage.save(scoped("layers"),layers.ifEmpty{listOf("Applications")}); if(layers.isEmpty())layers=listOf("Applications") });Text(name,modifier=Modifier.weight(1f));TextButton(onClick={val i=order.indexOf(name);if(i>0){undo=snapshot();order=order.toMutableList().apply{removeAt(i);add(i-1,name)};storage.save(scoped("order"),order)}}){Text("↑")} } } }
  } else {
- val shown=if(screen=="Home")if("Applications" in layers)pages[currentPage] else emptyList() else visible.filter{it.label.contains(query,true)&&(!onlyFavorites||key(it) in favorites)}
+ val shown=if(screen=="Home")if("Applications" in layers)pages[currentPage] else emptyList() else visible.filter{it.label.contains(query,true)&&(!onlyFavorites||key(it) in favorites)&&(category=="All"||categoryOf(it)==category)}
  if(screen=="Home"){
  order.filter{it in layers}.forEach{layer->when(layer){
  "Clock"->{Text(SimpleDateFormat("HH:mm",Locale.getDefault()).format(clock),fontSize=54.sp,color=Color.White);Text(SimpleDateFormat("EEEE, d MMMM",Locale.getDefault()).format(clock),color=Color.White)}
  "Activities"->GlassPanel(Modifier.fillMaxWidth(),animatedGlass){Text("$space Space");Text(note.ifBlank{"Long-press an app in the drawer to pin it."})}
- "Applications"->{ LazyVerticalGrid(columns=if(engine.television)GridCells.Adaptive(160.dp) else GridCells.Fixed(columns),modifier=Modifier.weight(1f).pointerInput(screen,currentPage,pages.size){if(screen=="Home"){var distance=0f;detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={if(distance < -60)page=(currentPage+1).coerceAtMost(pages.lastIndex) else if(distance>60)page=(currentPage-1).coerceAtLeast(0)}){change,amount->change.consume();distance+=amount}}},verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
- items(shown,key={key(it)}){app-> AppTile(app,{open(app)},{selected=app})}
+ "Applications"->{ LazyVerticalGrid(columns=if(engine.television)GridCells.Adaptive(160.dp) else GridCells.Fixed(columns),modifier=Modifier.weight(1f).pointerInput(screen,currentPage,pages.size,swipe,editGrid){if(screen=="Home"&&swipe&&!editGrid){var distance=0f;detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={if(distance < -60)page=(currentPage+1).coerceAtMost(pages.lastIndex) else if(distance>60)page=(currentPage-1).coerceAtLeast(0)}){change,amount->change.consume();distance+=amount}}},verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+ items(shown,key={key(it)}){app-> 
+ if(editGrid){val density=LocalDensity.current;val cell=with(density){80.dp.toPx()};var delta by remember{mutableStateOf(Offset.Zero)};Box(Modifier.pointerInput(app.component,pinned,columns){detectDragGesturesAfterLongPress(onDragStart={delta=Offset.Zero},onDragEnd={val from=pinned.indexOf(key(app));if(from>=0){val shift=kotlin.math.round(delta.x/cell).toInt()+kotlin.math.round(delta.y/cell).toInt()*columns;val to=(from+shift).coerceIn(0,pinned.lastIndex);pinned=pinned.toMutableList().apply{removeAt(from);add(to,key(app))};storage.save(scoped("pinned"),pinned)};delta=Offset.Zero}){change,amount->change.consume();delta+=amount}}){AppTile(app,{open(app)},{})}}else AppTile(app,{open(app)},{selected=app})
+ }
  }}
  }}
  if("Applications" !in layers) Spacer(Modifier.weight(1f))
- }else{ LazyVerticalGrid(columns=if(engine.television)GridCells.Adaptive(160.dp) else GridCells.Fixed(columns),modifier=Modifier.weight(1f).pointerInput(screen,currentPage,pages.size){if(screen=="Home"){var distance=0f;detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={if(distance < -60)page=(currentPage+1).coerceAtMost(pages.lastIndex) else if(distance>60)page=(currentPage-1).coerceAtLeast(0)}){change,amount->change.consume();distance+=amount}}},verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+ }else{ LazyVerticalGrid(columns=if(engine.television)GridCells.Adaptive(160.dp) else GridCells.Fixed(columns),modifier=Modifier.weight(1f).pointerInput(screen,currentPage,pages.size,swipe,editGrid){if(screen=="Home"&&swipe&&!editGrid){var distance=0f;detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={if(distance < -60)page=(currentPage+1).coerceAtMost(pages.lastIndex) else if(distance>60)page=(currentPage-1).coerceAtLeast(0)}){change,amount->change.consume();distance+=amount}}},verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
  items(shown,key={key(it)}){app-> AppTile(app,{open(app)},{selected=app})}
  }}
 
  }
- if(screen=="Home"){ Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center){TextButton(onClick={page=(currentPage-1).coerceAtLeast(0)}){Text("‹")};Text("Page ${currentPage+1} / ${pages.size}");TextButton(onClick={page=(currentPage+1).coerceAtMost(pages.lastIndex)}){Text("›")}}; Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){dock.mapNotNull{k->visible.find{key(it)==k}}.take(5).forEach{app->Box(Modifier.weight(1f)){AppTile(app,{open(app)},{selected=app})}}} }
+ if(screen=="Home"){ Row{TextButton(onClick={editGrid=!editGrid}){Text(if(editGrid)"Done editing" else "Reorder")};TextButton(onClick={screen="Widgets"}){Text("Widgets")};TextButton(onClick={screen="Folders"}){Text("Folders")}}; Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center){TextButton(onClick={page=(currentPage-1).coerceAtLeast(0)}){Text("‹")};Text("Page ${currentPage+1} / ${pages.size}");TextButton(onClick={page=(currentPage+1).coerceAtMost(pages.lastIndex)}){Text("›")}}; Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){dock.mapNotNull{k->visible.find{key(it)==k}}.take(5).forEach{app->Box(Modifier.weight(1f)){AppTile(app,{open(app)},{selected=app})}}} }
  if(message.isNotEmpty()) Text(message)
  GlassPanel(Modifier.fillMaxWidth(),animatedGlass){
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
@@ -142,7 +170,9 @@ class MainActivity : ComponentActivity() {
  }
  }
  }
- selected?.let{app-> AlertDialog(onDismissRequest={selected=null},title={Text(app.label)},text={Column{
+ if(widgetPicker){AlertDialog(onDismissRequest={widgetPicker=false},title={Text("Add Android widget")},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){val manager=AppWidgetManager.getInstance(this@MainActivity);manager.installedProviders.forEach{info->TextButton(onClick={widgetPicker=false;val id=widgetHost.allocateAppWidgetId();pendingWidget=id;if(manager.bindAppWidgetIdIfAllowed(id,info.provider))finishWidget(id) else {try{startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id).putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,info.provider),41)}catch(e:Exception){widgetHost.deleteAppWidgetId(id);pendingWidget=-1;message="Widget binding unavailable"}}}){Text(info.loadLabel(packageManager))}}}},confirmButton={TextButton(onClick={widgetPicker=false}){Text("Cancel")}})}
+ selected?.let{app-> AlertDialog(onDismissRequest={selected=null},title={Text(app.label)},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())){
+ folderNames.forEach{n->TextButton(onClick={val k=scoped("folder:$n");storage.save(k,(storage.list(k)+key(app)).distinct());folderRevision++;selected=null}){Text("Add to $n")}}
  TextButton(onClick={val k=key(app);pinned=if(k in pinned)pinned-k else pinned+k;storage.save(scoped("pinned"),pinned);selected=null}){Text(if(key(app) in pinned)"Remove from Home" else "Pin to Home")}
  TextButton(onClick={val k=key(app);val i=pinned.indexOf(k);if(i>0){pinned=pinned.toMutableList().apply{removeAt(i);add(i-1,k)};storage.save(scoped("pinned"),pinned)};selected=null}){Text("Move earlier")}
  TextButton(onClick={val k=key(app);dock=if(k in dock)dock-k else (dock+k).takeLast(5);storage.save(scoped("dock"),dock);selected=null}){Text(if(key(app) in dock)"Remove from dock" else "Add to dock")}
