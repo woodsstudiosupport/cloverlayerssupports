@@ -11,6 +11,6 @@ import androidx.compose.ui.unit.dp
 object LayerRender {
  val background=Brush.verticalGradient(listOf(Color(0xFF765A76),Color(0xFF405B99),Color(0xFF18233D)))
 }
-@Composable fun GlassPanel(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
- Column(modifier.background(Color.White.copy(alpha=.12f),RoundedCornerShape(24.dp)).padding(16.dp),content=content)
+@Composable fun GlassPanel(modifier:Modifier=Modifier,opacity:Float=.12f,content:@Composable ColumnScope.()->Unit){
+ Column(modifier.background(Color.White.copy(alpha=opacity.coerceIn(0f,1f)),RoundedCornerShape(24.dp)).padding(16.dp),content=content)
 }
